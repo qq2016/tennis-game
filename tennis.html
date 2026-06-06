@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>テニスゲーム</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #111;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      font-family: 'Courier New', monospace;
+      color: #fff;
+    }
+    h1 { font-size: 1.4rem; letter-spacing: 6px; margin-bottom: 12px; color: #aaa; }
+    canvas { display: block; border: 2px solid #222; }
+    #info { margin-top: 14px; font-size: 0.75rem; color: #444; letter-spacing: 2px; }
+    #overlay {
+      position: absolute;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      pointer-events: none;
+    }
+    #overlay h2 { font-size: 2rem; letter-spacing: 4px; }
+    #overlay p  { font-size: 0.9rem; color: #777; letter-spacing: 2px; }
+  </style>
+</head>
+<body>
+<h1>TENNIS</h1>
+<div style="position:relative;display:inline-block;">
+  <canvas id="c" width="800" height="500"></canvas>
+  <div id="overlay">
+    <h2 id="msg">PRESS SPACE</h2>
+    <p id="sub">W / S で移動</p>
+  </div>
+</div>
+<div id="info">W / S : 移動 &nbsp;|&nbsp; SPACE : スタート / 一時停止</div>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+
+const PW = 12, PH = 90, BR = 8, WIN = 7;
+
+const player = { x: 28, y: H/2 - PH/2, score: 0 };
+const ai     = { x: W - 28 - PW, y: H/2 - PH/2, score: 0, spd: 3.8 };
+const ball   = { x: W/2, y: H/2, vx: 0, vy: 0, trail: [] };
+
+const keys = {};
+let phase = 'start'; // start | playing | paused | scored | over
+
+document.addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (e.code === 'Space') onSpace();
+  if (['Space','ArrowUp','ArrowDown'].includes(e.code)) e.preventDefault();
+});
+document.addEventListener('keyup', e => { keys[e.code] = false; });
+
+function onSpace() {
+  if (phase === 'start' || phase === 'scored') {
+    launch(); phase = 'playing'; hide();
+  } else if (phase === 'playing') {
+    phase = 'paused'; show('PAUSED', 'SPACE で再開');
+  } else if (phase === 'paused') {
+    phase = 'playing'; hide();
+  } else if (phase === 'over') {
+    reset();
+  }
+}
+
+function launch() {
+  ball.x = W/2; ball.y = H/2; ball.trail = [];
+  const spd = 5.5;
+  const a = (Math.random()*0.7 - 0.35) + (Math.random() < 0.5 ? 0 : Math.PI);
+  ball.vx = Math.cos(a) * spd;
+  ball.vy = Math.sin(a) * spd;
+  if (Math.abs(ball.vy) < 1.2) ball.vy = 1.2 * (ball.vy >= 0 ? 1 : -1);
+}
+
+function reset() {
+  player.score = 0; ai.score = 0;
+  player.y = ai.y = H/2 - PH/2;
+  phase = 'start';
+  show('PRESS SPACE', 'W / S で移動');
+}
+
+function show(m, s) {
+  document.getElementById('msg').textContent = m;
+  document.getElementById('sub').textContent = s;
+  document.getElementById('overlay').style.display = 'flex';
+}
+function hide() { document.getElementById('overlay').style.display = 'none'; }
+
+function update() {
+  // player
+  const pspd = 6;
+  if (keys['KeyW'] || keys['ArrowUp'])   player.y -= pspd;
+  if (keys['KeyS'] || keys['ArrowDown']) player.y += pspd;
+  player.y = Math.max(0, Math.min(H - PH, player.y));
+
+  // ai
+  const cy = ai.y + PH/2, diff = ball.y - cy;
+  ai.y += Math.min(Math.abs(diff), ai.spd) * Math.sign(diff);
+  ai.y = Math.max(0, Math.min(H - PH, ai.y));
+
+  // ball trail
+  ball.trail.push({ x: ball.x, y: ball.y });
+  if (ball.trail.length > 9) ball.trail.shift();
+
+  ball.x += ball.vx;
+  ball.y += ball.vy;
+
+  // walls
+  if (ball.y - BR <= 0)  { ball.y = BR;    ball.vy *= -1; }
+  if (ball.y + BR >= H)  { ball.y = H - BR; ball.vy *= -1; }
+
+  // paddle collision helper
+  function hit(pad, newX, sign) {
+    if (ball.x + BR > pad.x && ball.x - BR < pad.x + PW &&
+        ball.y + BR > pad.y && ball.y - BR < pad.y + PH) {
+      ball.x = newX;
+      const rel = (ball.y - (pad.y + PH/2)) / (PH/2);
+      const spd = Math.min(Math.hypot(ball.vx, ball.vy) + 0.4, 14);
+      const ang = rel * 1.05;
+      ball.vx = sign * Math.cos(ang) * spd;
+      ball.vy = Math.sin(ang) * spd;
+    }
+  }
+  hit(player, player.x + PW + BR, 1);
+  hit(ai,     ai.x - BR,          -1);
+
+  // scoring
+  if (ball.x - BR < 0) { ai.score++;     scored(); }
+  if (ball.x + BR > W) { player.score++; scored(); }
+}
+
+function scored() {
+  if (player.score >= WIN || ai.score >= WIN) {
+    phase = 'over';
+    show(player.score >= WIN ? 'YOU WIN!' : 'AI WINS', 'SPACE でリスタート');
+  } else {
+    phase = 'scored';
+    show('', 'SPACE で続ける');
+  }
+}
+
+// --- draw ---
+function drawNet() {
+  ctx.setLineDash([12, 10]);
+  ctx.strokeStyle = '#2a2a2a'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(W/2, 0); ctx.lineTo(W/2, H); ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function drawPaddle(p, color) {
+  ctx.shadowColor = color; ctx.shadowBlur = 16;
+  ctx.fillStyle = color;
+  ctx.beginPath(); ctx.roundRect(p.x, p.y, PW, PH, 5); ctx.fill();
+  ctx.shadowBlur = 0;
+}
+
+function drawBall() {
+  for (let i = 0; i < ball.trail.length; i++) {
+    const a = (i + 1) / ball.trail.length * 0.25;
+    ctx.fillStyle = `rgba(255,255,255,${a})`;
+    ctx.beginPath();
+    ctx.arc(ball.trail[i].x, ball.trail[i].y, BR * 0.65, 0, Math.PI*2);
+    ctx.fill();
+  }
+  ctx.shadowColor = '#fff'; ctx.shadowBlur = 20;
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(ball.x, ball.y, BR, 0, Math.PI*2); ctx.fill();
+  ctx.shadowBlur = 0;
+}
+
+function drawScore() {
+  ctx.fillStyle = '#3a3a4a';
+  ctx.font = 'bold 60px Courier New';
+  ctx.textAlign = 'center';
+  ctx.fillText(player.score, W/2 - 90, 72);
+  ctx.fillText(ai.score,     W/2 + 90, 72);
+  ctx.fillStyle = '#2a2a3a';
+  ctx.font = '12px Courier New';
+  ctx.fillText('YOU', W/2 - 90, 90);
+  ctx.fillText('CPU', W/2 + 90, 90);
+}
+
+function draw() {
+  // bg
+  const bg = ctx.createRadialGradient(W/2, H/2, 0, W/2, H/2, W*0.75);
+  bg.addColorStop(0, '#16162a'); bg.addColorStop(1, '#090909');
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+
+  drawNet();
+  drawScore();
+  drawPaddle(player, '#4fc3f7');
+  drawPaddle(ai, '#ef5350');
+  if (phase === 'playing' || phase === 'paused') drawBall();
+}
+
+function loop() {
+  if (phase === 'playing') update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+show('PRESS SPACE', 'W / S で移動');
+loop();
+</script>
+</body>
+</html>
